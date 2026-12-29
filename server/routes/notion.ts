@@ -22,13 +22,50 @@ import {
 
 export const notionRouter = Router();
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isOptionalBoundedString(value: unknown, maxLength: number): value is string | undefined {
+  return value === undefined || (typeof value === 'string' && value.length <= maxLength);
+}
+
+function isStringArray(value: unknown, maxItems: number, maxLength: number): value is string[] {
+  return Array.isArray(value) &&
+    value.length <= maxItems &&
+    value.every((item) => typeof item === 'string' && item.length <= maxLength);
+}
+
+interface PropertyUpdate {
+  name: string;
+  type: string;
+  value: unknown;
+}
+
+function isPropertyUpdateArray(value: unknown): value is PropertyUpdate[] {
+  return Array.isArray(value) &&
+    value.length <= 50 &&
+    value.every(
+      (item) =>
+        isRecord(item) &&
+        typeof item.name === 'string' &&
+        item.name.length <= 200 &&
+        typeof item.type === 'string' &&
+        item.type.length <= 64 &&
+        Object.hasOwn(item, 'value')
+    );
+}
+
+function badRequest(res: Response, message: string): void {
+  res.status(400).json({ error: message, code: 'invalid_request' });
+}
+
 function sendError(res: Response, err: unknown): void {
   if (err instanceof NotionApiError) {
     res.status(err.status).json({ error: err.message, code: err.code, hint: err.hint });
     return;
   }
-  const message = err instanceof Error ? err.message : 'Erreur interne du serveur.';
-  res.status(500).json({ error: message, code: 'server_error' });
+  res.status(500).json({ error: 'Erreur interne du serveur.', code: 'server_error' });
 }
 
 notionRouter.get('/status', async (_req: Request, res: Response) => {
@@ -53,10 +90,21 @@ notionRouter.get('/workspace', async (req: Request, res: Response) => {
 
 notionRouter.get('/search', async (req: Request, res: Response) => {
   try {
+    if (
+      (req.query.q !== undefined && typeof req.query.q !== 'string') ||
+      (req.query.limit !== undefined && typeof req.query.limit !== 'string')
+    ) {
+      badRequest(res, 'Paramètres de recherche invalides.');
+      return;
+    }
     const q = typeof req.query.q === 'string' ? req.query.q : '';
-    const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
+    const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 50;
+    if (q.length > 2000 || !Number.isInteger(limit) || limit < 1 || limit > 200) {
+      badRequest(res, 'La recherche doit contenir au plus 2 000 caractères et une limite de 1 à 200 résultats.');
+      return;
+    }
     const result = await searchNotionLivePaginated(q, {
-      maxResults: Number.isFinite(limit) ? limit : 50,
+      maxResults: limit,
     });
     res.json(result);
   } catch (err) {
@@ -75,7 +123,26 @@ notionRouter.get('/pages/:id', async (req: Request, res: Response) => {
 
 notionRouter.post('/pages', async (req: Request, res: Response) => {
   try {
-    const { parentType, parentId, title, content, domainPropertyName, domainValue, tagsPropertyName, tags } = req.body || {};
+    if (!isRecord(req.body)) {
+      badRequest(res, 'Le corps de la requête doit être un objet JSON.');
+      return;
+    }
+    const { parentType, parentId, title, content, domainPropertyName, domainValue, tagsPropertyName, tags } = req.body;
+    if (
+      (parentType !== 'database_id' && parentType !== 'page_id') ||
+      typeof parentId !== 'string' ||
+      typeof title !== 'string' ||
+      !title.trim() ||
+      title.length > 1000 ||
+      !isOptionalBoundedString(content, 20_000) ||
+      !isOptionalBoundedString(domainPropertyName, 200) ||
+      !isOptionalBoundedString(domainValue, 200) ||
+      !isOptionalBoundedString(tagsPropertyName, 200) ||
+      (tags !== undefined && !isStringArray(tags, 50, 100))
+    ) {
+      badRequest(res, 'Les paramètres de création de page sont invalides.');
+      return;
+    }
     const result = await createPageAndVerify({
       parentType,
       parentId,
@@ -95,7 +162,18 @@ notionRouter.post('/pages', async (req: Request, res: Response) => {
 notionRouter.patch('/pages/:id', async (req: Request, res: Response) => {
   try {
     const id = String(req.params.id);
-    const { title, propertyUpdates } = req.body || {};
+    if (!isRecord(req.body)) {
+      badRequest(res, 'Le corps de la requête doit être un objet JSON.');
+      return;
+    }
+    const { title, propertyUpdates } = req.body;
+    if (
+      !isOptionalBoundedString(title, 1000) ||
+      (propertyUpdates !== undefined && !isPropertyUpdateArray(propertyUpdates))
+    ) {
+      badRequest(res, 'Les paramètres de modification de page sont invalides.');
+      return;
+    }
     const updated = await updatePageAndVerify(id, { title, propertyUpdates });
     res.json(updated);
   } catch (err) {

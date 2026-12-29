@@ -11,6 +11,7 @@ import {
   Database,
   FileText,
   Loader2,
+  LogOut,
   Menu,
   Network,
   Plus,
@@ -25,7 +26,7 @@ import {
   type EdgeCategory,
   type WorkspaceSnapshot,
 } from './types/universe.ts';
-import { fetchWorkspaceSnapshot, ClientApiError } from './lib/notionApi.ts';
+import { fetchWorkspaceSnapshot, ClientApiError, setCsrfToken } from './lib/notionApi.ts';
 import { formatRelativeDate, loadStoredDomains, resolveNodeDomain, saveStoredDomains } from './lib/domains.ts';
 import { loadGraphSettings, saveGraphSettings, type GraphVisualSettings } from './lib/graphSettings.ts';
 import { BrainGraph } from './components/BrainGraph.tsx';
@@ -103,7 +104,92 @@ function SyncTimeLabel({ syncedAt }: { syncedAt: string }) {
   );
 }
 
-export default function App() {
+interface AuthState {
+  configured: boolean;
+  authenticated: boolean;
+  email?: string;
+  csrfToken?: string;
+}
+
+function LoginScreen({
+  configured,
+  loading,
+  error,
+  onRetry,
+}: {
+  configured: boolean;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+}) {
+  return (
+    <main className="ku-canvas-grid flex min-h-full items-center justify-center overflow-y-auto px-5 py-10">
+      <section className="ku-panel-in w-full max-w-md rounded-2xl border border-slate-700/70 bg-[#0B0F17]/95 p-7 shadow-2xl shadow-black/40 sm:p-9">
+        <div className="mb-8 flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#7AA2F7]/25 bg-[#7AA2F7]/10 text-[#90B4FF]">
+            <Network className="h-5 w-5" />
+          </div>
+          <div>
+            <p className="text-sm font-semibold tracking-tight text-slate-100">Knowledge Universe</p>
+            <p className="mt-0.5 text-[11px] text-slate-500">Votre espace de connaissance personnel</p>
+          </div>
+        </div>
+
+        <div className="mb-7">
+          <p className="mb-2 font-mono-data text-[10px] uppercase tracking-[0.2em] text-[#7AA2F7]">Espace privé</p>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-100">Bienvenue dans votre univers</h1>
+          <p className="mt-2 text-sm leading-relaxed text-slate-400">
+            Connectez-vous avec votre compte Google autorisé pour retrouver votre espace Notion.
+          </p>
+        </div>
+
+        {error && (
+          <p role="alert" className="mb-5 rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-2.5 text-xs leading-relaxed text-rose-200">
+            {error}
+          </p>
+        )}
+
+        {!configured ? (
+          <div className="rounded-lg border border-amber-400/20 bg-amber-400/5 px-3.5 py-3 text-xs leading-relaxed text-amber-100/90">
+            La connexion Google n’est pas encore configurée sur le serveur. Ajoutez les variables OAuth requises avant de vous connecter.
+          </div>
+        ) : loading ? (
+          <button
+            type="button"
+            disabled
+            className="flex h-12 w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-[#121925] text-sm font-medium text-slate-300 disabled:opacity-70"
+          >
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Vérification de la session…
+          </button>
+        ) : (
+          <a
+            href="/api/auth/google"
+            className="ku-btn-hover flex h-12 w-full items-center justify-center gap-3 rounded-lg bg-slate-100 px-4 text-sm font-semibold text-slate-900 hover:bg-white"
+          >
+            <span aria-hidden="true" className="font-bold text-base text-[#4285F4]">G</span>
+            Continuer avec Google
+          </a>
+        )}
+
+        {!loading && error && configured && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-3 w-full rounded-md py-2 text-xs text-slate-400 transition-colors hover:text-slate-100"
+          >
+            Réessayer
+          </button>
+        )}
+        <p className="mt-6 border-t border-slate-800/80 pt-4 text-center text-[11px] leading-relaxed text-slate-500">
+          L’accès est réservé au compte Google autorisé. Votre session reste privée sur cet appareil.
+        </p>
+      </section>
+    </main>
+  );
+}
+
+function WorkspaceApp({ email, onLogout }: { email: string; onLogout: () => Promise<void> }) {
   const [view, setView] = useState<AppView>('graph');
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
   const [loadingInitial, setLoadingInitial] = useState(true);
@@ -523,6 +609,18 @@ export default function App() {
         {/* Actions */}
         <div className="flex items-center gap-1.5 shrink-0 sm:gap-2">
           <PWAInstallButton variant="compact" />
+          <button
+            type="button"
+            onClick={() => {
+              void onLogout().catch(() => setGlobalError('La déconnexion a échoué. Vérifiez votre connexion puis réessayez.'));
+            }}
+            title={`Déconnexion · ${email}`}
+            aria-label="Se déconnecter"
+            className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-slate-800 bg-[#0E131D] px-2 text-xs text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Quitter</span>
+          </button>
           <button
             type="button"
             onClick={() => loadWorkspace({ refresh: true })}
@@ -993,4 +1091,102 @@ export default function App() {
       <OfflineIndicator />
     </div>
   );
+}
+
+export default function App() {
+  const [authState, setAuthState] = useState<AuthState | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authNotice] = useState<string | null>(() => {
+    const result = new URLSearchParams(window.location.search).get('auth');
+    if (result === 'denied') return 'Ce compte Google n’est pas autorisé à accéder à cet espace.';
+    if (result === 'error') return 'La connexion Google a échoué. Veuillez réessayer.';
+    return null;
+  });
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const refreshAuthSession = useCallback(async () => {
+    setAuthLoading(true);
+    try {
+      const response = await fetch('/api/auth/session', {
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) throw new Error('Session status unavailable');
+      const data = (await response.json()) as AuthState;
+      if (typeof data.configured !== 'boolean' || typeof data.authenticated !== 'boolean') {
+        throw new Error('Invalid session response');
+      }
+      setAuthState(data);
+      setCsrfToken(typeof data.csrfToken === 'string' ? data.csrfToken : null);
+      setAuthError(null);
+    } catch {
+      setAuthError('Impossible de vérifier la session. Vérifiez votre connexion puis réessayez.');
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('auth')) {
+      params.delete('auth');
+      const search = params.toString();
+      window.history.replaceState(null, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`);
+    }
+    void refreshAuthSession();
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshAuthSession();
+    }, 60_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') void refreshAuthSession();
+    };
+    const onUnauthorized = () => {
+      setCsrfToken(null);
+      setAuthState((current) => current ? { ...current, authenticated: false, csrfToken: undefined } : {
+        configured: true,
+        authenticated: false,
+      });
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('ku:unauthorized', onUnauthorized);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('ku:unauthorized', onUnauthorized);
+    };
+  }, [refreshAuthSession]);
+
+  const handleLogout = useCallback(async () => {
+    const response = await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-CSRF-Token': authState?.csrfToken || '' },
+    });
+    if (!response.ok) throw new Error('Logout failed');
+    setCsrfToken(null);
+    setAuthState((current) => current ? { ...current, authenticated: false, csrfToken: undefined } : null);
+  }, [authState?.csrfToken]);
+
+  if (authLoading && authState === null) {
+    return (
+      <div className="flex h-[100dvh] w-full items-center justify-center bg-[#080B11]">
+        <Loader2 className="h-5 w-5 animate-spin text-[#7AA2F7]" aria-label="Vérification de la session" />
+      </div>
+    );
+  }
+
+  if (!authState?.authenticated || !authState.email) {
+    return (
+      <div className="h-[100dvh] w-full bg-[#080B11]">
+        <LoginScreen
+          configured={authState?.configured ?? true}
+          loading={authLoading}
+          error={authError || authNotice}
+          onRetry={() => void refreshAuthSession()}
+        />
+      </div>
+    );
+  }
+
+  return <WorkspaceApp email={authState.email} onLogout={handleLogout} />;
 }

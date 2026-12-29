@@ -1,34 +1,72 @@
 import 'dotenv/config';
-import express, { type Request, type Response } from 'express';
+import express, { type ErrorRequestHandler, type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { notionRouter } from './server/routes/notion.ts';
-import { createRateLimiter, requireSameOriginMutations } from './server/middleware/auth.ts';
+import { createRateLimiter } from './server/middleware/auth.ts';
+import { createGoogleAuth, type GoogleAuthOptions } from './server/middleware/googleAuth.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
 
-export function createApp() {
+export function createApp(authOptions?: GoogleAuthOptions) {
   const app = express();
+  const auth = createGoogleAuth(authOptions);
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '1mb' }));
 
   // Basic security headers compatible with iframe preview
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    if (isProd) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     next();
   });
+
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+
+  app.use(express.json({ limit: '1mb' }));
+
+  app.use('/api/auth', createRateLimiter({ windowMs: 60_000, max: 120 }), auth.router);
 
   // Official Notion backend proxy routes (uses NOTION_TOKEN strictly server-side)
   app.use(
     '/api/notion',
     createRateLimiter({ windowMs: 60_000, max: 120 }),
-    requireSameOriginMutations,
+    auth.requireAuthenticated,
+    auth.requireCsrf,
     notionRouter
   );
+
+  const apiErrorHandler: ErrorRequestHandler = (err: unknown, req, res, next) => {
+    if (!req.path.startsWith('/api/')) {
+      next(err);
+      return;
+    }
+    const status =
+      typeof err === 'object' &&
+      err !== null &&
+      'status' in err &&
+      (err.status === 400 || err.status === 413)
+        ? err.status
+        : 500;
+    const message = status === 413
+      ? 'Le corps de la requête est trop volumineux.'
+      : status === 400
+        ? 'La requête JSON est invalide.'
+        : 'Erreur interne du serveur.';
+    res.status(status).json({
+      error: message,
+      code: status === 413 ? 'payload_too_large' : status === 400 ? 'invalid_json' : 'server_error',
+    });
+  };
+  app.use(apiErrorHandler);
 
   return app;
 }

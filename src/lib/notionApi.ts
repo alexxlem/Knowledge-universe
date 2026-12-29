@@ -21,15 +21,22 @@ export class ClientApiError extends Error {
   }
 }
 
+let csrfToken: string | null = null;
+
+export function setCsrfToken(token: string | null): void {
+  csrfToken = token;
+}
+
 async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  headers.set('Content-Type', 'application/json');
+  if (csrfToken && ['POST', 'PUT', 'PATCH', 'DELETE'].includes((init?.method || 'GET').toUpperCase())) {
+    headers.set('X-CSRF-Token', csrfToken);
+  }
   const response = await fetch(url, {
     credentials: 'same-origin',
     ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Requested-With': 'KnowledgeUniverse',
-      ...((init?.headers as Record<string, string>) || {}),
-    },
+    headers,
   });
 
   const text = await response.text();
@@ -41,6 +48,9 @@ async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
+    if (response.status === 401) {
+      window.dispatchEvent(new Event('ku:unauthorized'));
+    }
     const message = typeof data.error === 'string' ? data.error : `Erreur HTTP ${response.status}`;
     const code = typeof data.code === 'string' ? data.code : undefined;
     const hint = typeof data.hint === 'string' ? data.hint : undefined;
