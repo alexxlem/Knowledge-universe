@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="46%" r="54%">
+      <stop offset="0%" stop-color="#1A2B4F" stop-opacity="0.95"/>
+      <stop offset="65%" stop-color="#0A0F1B"/>
+      <stop offset="100%" stop-color="#05070D"/>
+    </radialGradient>
+    <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="50%" stop-color="#7AA2F7"/>
+      <stop offset="100%" stop-color="#A78BFA"/>
+    </linearGradient>
+    <radialGradient id="coreGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="45%" stop-color="#7AA2F7"/>
+      <stop offset="100%" stop-color="#2DD4BF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="108" fill="url(#bgGlow)"/>
+  <g fill="none" stroke="url(#ringGrad)" stroke-linecap="round">
+    <ellipse cx="256" cy="256" rx="158" ry="64" stroke-width="5" transform="rotate(-24 256 256)" opacity="0.85"/>
+    <ellipse cx="256" cy="256" rx="158" ry="64" stroke-width="3.5" transform="rotate(34 256 256)" opacity="0.6"/>
+    <circle cx="256" cy="256" r="108" stroke-width="2" stroke-dasharray="6 10" opacity="0.45"/>
+  </g>
+  <line x1="256" y1="256" x2="365" y2="196" stroke="#7AA2F7" stroke-width="3" opacity="0.7"/>
+  <line x1="256" y1="256" x2="148" y2="198" stroke="#2DD4BF" stroke-width="3" opacity="0.7"/>
+  <line x1="256" y1="256" x2="190" y2="352" stroke="#A78BFA" stroke-width="3" opacity="0.65"/>
+  <line x1="256" y1="256" x2="344" y2="332" stroke="#F472B6" stroke-width="2.5" opacity="0.55"/>
+  <circle cx="256" cy="256" r="64" fill="url(#coreGrad)" opacity="0.65"/>
+  <circle cx="256" cy="256" r="24" fill="#F8FAFC"/>
+  <circle cx="365" cy="196" r="13" fill="#7AA2F7"/>
+  <circle cx="148" cy="198" r="12" fill="#2DD4BF"/>
+  <circle cx="190" cy="352" r="11" fill="#A78BFA"/>
+  <circle cx="344" cy="332" r="10" fill="#F472B6"/>
+</svg>
